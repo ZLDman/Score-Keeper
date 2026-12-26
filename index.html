@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Score Keeper</title>
+<style>
+:root{color-scheme:light;--bg:#eef3ee;--card:#fff;--ink:#14261d;--line:#c5d3c8;--felt:#17694a;--on:#fff;--hot:#b3341f}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0f1b15;--card:#192a21;--ink:#e9f2ec;--line:#345043;--felt:#5fd0a0;--on:#06231a;--hot:#ff8a73}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:600px;padding:calc(12px + env(safe-area-inset-top)) 12px calc(30px + env(safe-area-inset-bottom));background:var(--bg);color:var(--ink);font:16px system-ui,sans-serif}
+h1,h2{font-family:Georgia,serif;margin:16px 0 8px}
+button,input,select{font:inherit;color:inherit;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px;min-height:48px;touch-action:manipulation}
+input,select{width:100%;min-width:0}
+input[type=checkbox]{width:24px;min-height:24px}
+button.main,button.on{background:var(--felt);color:var(--on);border-color:var(--felt);font-weight:700}
+.row{display:flex;gap:8px;align-items:center;margin:8px 0;flex-wrap:wrap}
+.row>.grow{flex:1}
+.card{background:var(--card);border:2px solid var(--line);border-radius:16px;padding:12px;margin:10px 0}
+.card.turn{border-color:var(--felt)}
+.score{font:700 56px Georgia,serif;font-variant-numeric:tabular-nums}
+.win{color:var(--hot);font-weight:700}
+.wrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;text-align:center}
+td,th{border-bottom:1px solid var(--line);padding:8px}
+summary{font-weight:700;padding:12px 0}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<script>
+const KEY='scorekeeper.v1';
+// name: [target, winBy, lowWins, rounds, serveEvery]
+const P={"Card game (custom)":[0,1,0,0,0],"Hearts":[100,1,1,0,0],"Spades":[500,1,0,0,0],"Rummy":[500,1,0,0,0],"Gin Rummy":[100,1,0,0,0],"Uno":[500,1,0,0,0],"Phase 10 (points)":[0,1,1,10,0],"Golf (cards)":[0,1,1,9,0],"Cribbage":[121,1,0,0,0],"Euchre":[10,1,0,0,0],"Pinochle":[1500,1,0,0,0],"Canasta":[5000,1,0,0,0],"Crazy Eights":[100,1,1,0,0],"Skyjo":[100,1,1,0,0],"Five Crowns":[0,1,1,11,0],"Wizard":[0,1,0,0,0],"Oh Hell":[0,1,0,0,0],"Flip 7":[200,1,0,0,0],"Dutch Blitz":[75,1,0,0,0],"Yahtzee":[0,1,0,13,0],"Farkle":[10000,1,0,0,0],"Mexican Train":[0,1,1,13,0],"Scrabble":[0,1,0,0,0],"Cornhole":[21,1,0,0,0],"Table tennis":[11,2,0,0,2],"Badminton":[21,2,0,0,0],"Volleyball":[25,2,0,0,0],"Pickleball":[11,2,0,0,0],"Basketball":[0,1,0,0,0],"Soccer":[0,1,0,0,0],"Baseball":[0,1,0,9,0],"Board game":[0,1,0,0,0]};
+let S={names:[],game:null,past:[]},saveOK=true;
+try{S=Object.assign(S,JSON.parse(localStorage.getItem(KEY)||'{}'))}catch(e){saveOK=false}
+let pick=[],preset=Object.keys(P)[0],view=S.game?'game':'setup',running=0,turnEnd=0;
+const $=i=>document.getElementById(i),app=$('app');
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+function save(){try{localStorage.setItem(KEY,JSON.stringify(S));saveOK=true}catch(e){saveOK=false}}
+const total=(g,i)=>g.log.reduce((a,e)=>a+(e.p==i?e.v:0),0);
+const clock=s=>Math.floor(s/60)+':'+String(s%60).padStart(2,'0');
+function remember(){const g=S.game;g.undo.push(JSON.stringify([g.log,g.round,g.turn]));if(g.undo.length>40)g.undo.shift()}
+function winner(g){
+ const c=g.cfg,t=g.p.map((_,i)=>total(g,i)),sorted=[...t].sort((a,b)=>c.low?a-b:b-a),lead=Math.abs(sorted[0]-sorted[1]);
+ const limit=c.rounds&&g.round>c.rounds;
+ const hit=c.target&&Math.max(...t)>=c.target&&lead>=c.winBy;
+ if(!limit&&!hit)return'';
+ return lead?g.p[t.indexOf(sorted[0])]+' wins!':'Tied. Play another round.';
+}
+function setup(){
+ const c=P[preset],f=(id,label,v)=>`<label class="grow">${label}<input id="${id}" type="number" inputmode="numeric" min="0" value="${v}"></label>`;
+ app.innerHTML=`<h1>Score Keeper</h1>${S.game?'<button data-a="resume" class="main">Resume game</button>':''}
+ <label>Game<select id="preset">${Object.keys(P).map(n=>`<option ${n==preset?'selected':''}>${n}</option>`).join('')}</select></label>
+ <h2>Players</h2><div class="row">${S.names.map((n,i)=>`<button data-a="pick" data-i="${i}" class="${pick.includes(n)?'on':''}">${esc(n)}</button>`).join('')||'Add a name once and it stays here.'}</div>
+ <div class="row"><input id="new" class="grow" style="width:auto" placeholder="New name" maxlength="20"><button data-a="add">Add</button></div>
+ <p>Playing, in seat order: <b>${pick.map(esc).join(', ')||'nobody yet'}</b></p>
+ ${pick.length?'<button data-a="forget">Delete selected names from list</button>':''}
+ <details><summary>Rules</summary>
+ <div class="row">${f('target','Target (0 = none)',c[0])}${f('winBy','Win by',c[1])}</div>
+ <div class="row">${f('rounds','Rounds (0 = any)',c[3])}${f('secs','Turn timer (sec)',0)}</div>
+ <label class="row"><input id="low" type="checkbox" ${c[2]?'checked':''}>Lowest score wins</label>
+ <label class="row"><input id="teams" type="checkbox">Two teams (partners sit alternately)</label></details>
+ <div class="row"><button class="main grow" data-a="start">Start game</button></div>
+ <p id="msg" class="win">${saveOK?'':'This browser is blocking saving.'}</p>
+ ${S.past.length?'<h2>Past games</h2>'+S.past.map(g=>`<div class="card"><b>${esc(g.name)}</b>, ${esc(g.date)}<br>${g.scores.map(esc).join(', ')}</div>`).join(''):''}`;
+}
+function game(){
+ const g=S.game,c=g.cfg,n=g.p.length,pts=g.log.length?g.p.reduce((a,_,i)=>a+total(g,i),0):0;
+ const turn=(g.turn+(c.serve?Math.floor(pts/c.serve):0))%n,word=c.serve?'serving':'turn';
+ const rounds=[...new Set(g.log.map(e=>e.r))].sort((a,b)=>a-b);
+ app.innerHTML=`<div class="row"><button data-a="menu">Menu</button><b class="grow">${esc(g.name)}, round ${g.round}</b><button data-a="undo">Undo</button></div>
+ <div class="win" role="status">${esc(winner(g))}</div>
+ <div class="row"><button data-a="clock" id="clock"></button><button data-a="next">Next ${c.serve?'serve':'turn'}</button>${c.secs?'<button data-a="tt" id="tt"></button>':''}</div>
+ ${g.p.map((name,i)=>`<div class="card ${i==turn?'turn':''}"><div class="row"><b class="grow">${esc(name)}${i==turn?' ('+word+')':''}</b><span class="score">${total(g,i)}</span></div></div>`).join('')}
+ <h2>Enter round ${g.round} scores</h2>
+ ${g.p.map((name,i)=>`<div class="row"><span class="grow">${esc(name)}</span><input style="width:110px" id="r${i}" type="number" placeholder="0"></div>`).join('')}
+ <button class="main" data-a="round">Save round</button>
+ <h2>Tally</h2><div class="wrap"><table><tr><th>Round</th>${g.p.map(x=>`<th>${esc(x)}</th>`).join('')}</tr>
+ ${rounds.map(r=>`<tr><td>${r}</td>${g.p.map((_,i)=>`<td>${g.log.reduce((a,e)=>a+(e.p==i&&e.r==r?e.v:0),0)}</td>`).join('')}</tr>`).join('')}
+ <tr><th>Total</th>${g.p.map((_,i)=>`<th>${total(g,i)}</th>`).join('')}</tr></table></div>
+ <details><summary>Edit history</summary>${g.log.map((e,k)=>`<div class="row"><span class="grow">Round ${e.r}, ${esc(g.p[e.p])}</span><input style="width:90px" type="number" data-k="${k}" value="${e.v}"><button data-a="del" data-i="${k}">Delete</button></div>`).reverse().join('')||'No scores yet.'}</details>
+ <div class="row"><button data-a="end" class="grow">Finish and save game</button></div>
+ ${saveOK?'':'<p class="win">Scores are not being saved in this browser.</p>'}`;
+ tick();
+}
+function draw(){const y=scrollY,vals={};app.querySelectorAll('[id^=r]').forEach(x=>vals[x.id]=x.value);
+ view=='game'&&S.game?game():setup();
+ for(const k in vals)if($(k)&&vals[k])$(k).value=vals[k];scrollTo(0,y)}
+function tick(){const g=S.game;if(!g)return;
+ if(running){const now=Date.now(),s=Math.floor((now-running)/1000);if(s){g.time+=s;running+=s*1000;save()}}
+ if($('clock'))$('clock').textContent=(running?'Pause ':'Start ')+clock(g.time);
+ if($('tt'))$('tt').textContent=turnEnd?(turnEnd>Date.now()?Math.ceil((turnEnd-Date.now())/1000)+'s left':'Time’s up!'):'Turn timer';
+}
+setInterval(tick,250);
+function addName(){const v=$('new').value.trim();if(!v)return;if(!S.names.includes(v))S.names.push(v);if(!pick.includes(v))pick.push(v);save();draw()}
+app.onclick=e=>{
+ const b=e.target.closest('button[data-a]');if(!b)return;
+ const a=b.dataset.a,i=+b.dataset.i,g=S.game;
+ if(a=='add')return addName();
+ if(a=='pick'){const n=S.names[i];pick=pick.includes(n)?pick.filter(x=>x!=n):[...pick,n]}
+ if(a=='forget'){S.names=S.names.filter(n=>!pick.includes(n));pick=[]}
+ if(a=='start'){
+  const teams=$('teams').checked;
+  if(pick.length<2){$('msg').textContent='Pick at least two players.';return}
+  const num=id=>Math.max(0,+$(id).value||0);
+  const p=teams?[0,1].map(t=>pick.filter((_,k)=>k%2==t).join(' & ')):[...pick];
+  if(g)archive();
+  S.game={name:preset,p,cfg:{target:num('target'),winBy:num('winBy')||1,low:$('low').checked,rounds:num('rounds'),secs:num('secs'),serve:P[preset][4]},log:[],undo:[],round:1,turn:0,time:0};
+  view='game';running=turnEnd=0;
+ }
+ if(a=='resume')view='game';
+ if(a=='menu')view='setup';
+ if(a=='round'){remember();g.p.forEach((_,k)=>{const x=$('r'+k),v=+x.value||0;g.log.push({p:k,v,r:g.round});x.value=''});g.round++;g.turn++;turnEnd=0}
+ if(a=='next'){remember();g.turn++;turnEnd=0}
+ if(a=='undo'&&g.undo.length)[g.log,g.round,g.turn]=JSON.parse(g.undo.pop());
+ if(a=='del'){remember();g.log.splice(i,1)}
+ if(a=='clock')running=running?0:Date.now();
+ if(a=='tt')turnEnd=Date.now()+g.cfg.secs*1000;
+ if(a=='end'){
+  if(b.dataset.sure){archive();S.game=null;view='setup';running=0}
+  else{b.dataset.sure=1;b.textContent='Tap again to finish';return}
+ }
+ save();draw();
+};
+function archive(){const g=S.game;if(!g.log.length)return;
+ S.past.unshift({name:g.name,date:new Date().toLocaleDateString(),scores:g.p.map((n,i)=>n+': '+total(g,i))});S.past=S.past.slice(0,30)}
+app.onchange=e=>{
+ if(e.target.id=='preset'){preset=e.target.value;draw()}
+ if(e.target.dataset.k){remember();S.game.log[+e.target.dataset.k].v=+e.target.value||0;save();draw()}
+};
+app.onkeydown=e=>{if(e.key=='Enter'&&e.target.id=='new')addName()};
+draw();
+</script>
+</body>
+</html>
